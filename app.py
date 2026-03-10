@@ -342,6 +342,49 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
 
 
 
+def retrieve_documents(vector_store, query: str):
+    """
+    檢索相關文檔（不生成回答）
+
+    Args:
+        vector_store: Chroma 向量資料庫
+        query: 用戶問題
+
+    Returns:
+        文檔列表，每個包含 page_content, metadata, distance
+    """
+    retriever = vector_store.as_retriever(
+        search_type="similarity",
+        search_kwargs={
+            "k": num_retrieved,
+            #"fetch_k": num_retrieved * 2
+        }
+    )
+
+    # 執行檢索
+    docs = retriever.invoke(query)
+
+    # 格式化結果
+    results = []
+    for i, doc in enumerate(docs):
+        # 嘗試獲取 distance（如果有的話）
+        distance = None
+        if hasattr(doc, 'metadata') and 'distance' in doc.metadata:
+            distance = doc.metadata['distance']
+
+        results.append({
+            "index": i + 1,
+            "content": doc.page_content,
+            "metadata": doc.metadata,
+            "distance": distance,
+            "doc_name": doc.metadata.get("doc_name", "未知文檔"),
+            "source": f"來源 {i+1}: {doc.metadata.get('doc_name', '未知')}"
+        })
+
+    return results
+
+
+
 # ============================================
 # 頁面配置
 # ============================================
@@ -614,9 +657,17 @@ if not st.session_state.messages:
     """)
 
 # 顯示歷史訊息
-for message in st.session_state.messages:
+for idx, message in enumerate(st.session_state.messages):
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
+
+        # 如果是助手的回應，且有來源資料，顯示來源
+        if message["role"] == "assistant" and "sources" in message and message["sources"]:
+            with st.expander("📖 查看參考文檔"):
+                for source in message["sources"]:
+                    st.markdown(f"**來源 {source['index']}: {source['doc_name']}**")
+                    st.markdown(f"```\n{source['content'][:500]}...\n```" if len(source['content']) > 500 else f"```\n{source['content']}\n```")
+                    st.divider()
 
 # 處理用戶輸入
 if prompt := st.chat_input("請輸入關於文檔的問題..."):
@@ -624,11 +675,23 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
     if st.session_state.vector_store is None:
         st.warning("⚠️ 請先在左側讀取現有索引或建立新索引！")
     else:
-        # 1. 顯示用戶訊息
-        st.chat_message("user").markdown(prompt)
-        st.session_state.messages.append({"role": "user", "content": prompt})
+        # 1. 先檢索相關文檔
+        with st.spinner("🔍 正在檢索相關文檔..."):
+            try:
+                retrieved_docs = retrieve_documents(st.session_state.vector_store, prompt)
+            except Exception as e:
+                st.error(f"檢索失敗: {str(e)}")
+                retrieved_docs = []
 
-        # 2. 生成回答
+        # 2. 顯示用戶訊息
+        st.chat_message("user").markdown(prompt)
+        st.session_state.messages.append({
+            "role": "user",
+            "content": prompt,
+            "sources": None
+        })
+
+        # 3. 生成回答
         with st.chat_message("assistant"):
             message_placeholder = st.empty()
             full_response = ""
@@ -648,10 +711,21 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
 
                 message_placeholder.markdown(full_response)
 
-                # 3. 記錄助手訊息
+                # 顯示來源文檔
+                if retrieved_docs:
+                    with st.expander(f"📖 查看參考文檔 ({len(retrieved_docs)} 個)"):
+                        for doc in retrieved_docs:
+                            st.markdown(f"**來源 {doc['index']}: {doc['doc_name']}**")
+                            # 顯示部分內容
+                            content_preview = doc['content'][:500] + "..." if len(doc['content']) > 500 else doc['content']
+                            st.markdown(content_preview)
+                            st.divider()
+
+                # 4. 記錄助手訊息（包含來源）
                 st.session_state.messages.append({
                     "role": "assistant",
-                    "content": full_response
+                    "content": full_response,
+                    "sources": retrieved_docs
                 })
 
             except Exception as e:
@@ -661,8 +735,10 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
 
                 st.session_state.messages.append({
                     "role": "assistant",
-                    "content": "抱歉，發生錯誤。請檢查 Ollama 服務是否正常運行。"
+                    "content": "抱歉，發生錯誤。請檢查 Ollama 服務是否正常運行。",
+                    "sources": None
                 })
+
 
 
 # ============================================
