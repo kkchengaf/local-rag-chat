@@ -40,6 +40,7 @@ from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
+from langsmith import traceable
 
 
 # ============================================
@@ -49,8 +50,6 @@ from langchain_core.output_parsers import StrOutputParser
 # 向量資料庫持久化路徑
 CHROMA_DB_PATH = "./chroma_db"
 METADATA_FILE = os.path.join(CHROMA_DB_PATH, "documents_metadata.json")
-
-
 
 # ============================================
 # RAG 核心函數
@@ -277,7 +276,7 @@ def remove_documents(doc_ids: list, embedding_model_name: str):
     updated_metadata = [doc for doc in existing_metadata if doc["id"] not in doc_ids]
     save_documents_metadata(updated_metadata)
 
-
+@traceable
 def get_rag_chain(vector_store, model_name: str, temperature: float):
     """
     建立 RAG 問答鏈
@@ -305,11 +304,6 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
             #"fetch_k": num_retrieved * 2
         }
     )
-
-    #print("向量資料庫中的文檔數量:", len(vector_store.get()["ids"]))
-    #for doc in vector_store.get(include=["documents"])["documents"][130:]:  # 測試檢索器是否正常工作
-    #    print(f"\n\n\n\nDocument: {doc[:50]} \n...\n {doc[-50:]}")  # 打印前100個字符作為示例
-    #print(retriever._get_relevant_documents("中國的一切權力屬於?", run_manager=None)[:2])  # 測試檢索器是否正常工作
 
     # Prompt 模板
     template = """你是一個專業的文檔問答助手。請根據以下提供的上下文 (Context) 回答用戶的問題。
@@ -383,6 +377,32 @@ def retrieve_documents(vector_store, query: str):
 
     return results
 
+def format_context_for_llm(docs: list) -> str:
+    """
+    將檢索到的文檔格式化為傳給 LLM 的實際上下文字串
+
+    這就是 RAG Chain 中實際傳給 LLM 的 Context 內容
+
+    Args:
+        docs: 檢索到的文檔列表
+
+    Returns:
+        格式化的上下文字串
+    """
+    if not docs:
+        return ""
+
+    context_parts = []
+    for i, doc in enumerate(docs):
+        # 從結果中獲取 content
+        content = doc.get("content", "")
+        doc_name = doc.get("doc_name", f"文檔 {i+1}")
+
+        # 添加來源標記
+        context_parts.append(f"【來源 {i+1}】({doc_name}):\n{content}")
+
+    # 用雙換行符連接
+    return "\n\n".join(context_parts)
 
 
 # ============================================
@@ -461,7 +481,7 @@ with st.sidebar:
         "檢索文檔數",
         min_value=1,
         max_value=10,
-        value=4,
+        value=2,
         help="每次問答檢索的相關文檔數"
     )
 
@@ -469,7 +489,7 @@ with st.sidebar:
         "Temperature (創造性)",
         min_value=0.0,
         max_value=1.0,
-        value=0.3,
+        value=0.0,
         step=0.1,
         help="較低的值回答更精確，較高的值更有創意"
     )
@@ -661,12 +681,14 @@ for idx, message in enumerate(st.session_state.messages):
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
 
-        # 如果是助手的回應，且有來源資料，顯示來源
+       # 如果是助手的回應，且有來源資料，顯示來源
         if message["role"] == "assistant" and "sources" in message and message["sources"]:
-            with st.expander("📖 查看參考文檔"):
+            # 顯示個別來源
+            with st.expander("📖 查看個別來源文檔"):
                 for source in message["sources"]:
                     st.markdown(f"**來源 {source['index']}: {source['doc_name']}**")
-                    st.markdown(f"```\n{source['content'][:500]}...\n```" if len(source['content']) > 500 else f"```\n{source['content']}\n```")
+                    #st.markdown(f"```\n{source['content'][:500]}...\n```" if len(source["content"]) > 500 else f"```\n{source['content']}\n```")
+                    st.markdown(f"```\n{source['content']}\n```")
                     st.divider()
 
 # 處理用戶輸入
@@ -712,7 +734,7 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
                 message_placeholder.markdown(full_response)
 
                 # 顯示來源文檔
-                if retrieved_docs:
+                if retrieved_docs:                    
                     with st.expander(f"📖 查看參考文檔 ({len(retrieved_docs)} 個)"):
                         for doc in retrieved_docs:
                             st.markdown(f"**來源 {doc['index']}: {doc['doc_name']}**")
