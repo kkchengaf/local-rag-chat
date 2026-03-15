@@ -42,6 +42,9 @@ from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 from langsmith import traceable
 
+# Import hybrid retriever
+from hybrid_retriever import HybridRetriever, create_hybrid_retriever
+
 
 # ============================================
 # 配置常量
@@ -277,7 +280,7 @@ def remove_documents(doc_ids: list, embedding_model_name: str):
     save_documents_metadata(updated_metadata)
 
 @traceable
-def get_rag_chain(vector_store, model_name: str, temperature: float):
+def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid: bool = True, num_retrieved: int = 5):
     """
     建立 RAG 問答鏈
 
@@ -285,6 +288,8 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
         vector_store: Chroma 向量資料庫
         model_name: LLM 模型名稱
         temperature: 生成溫度
+        use_hybrid: 是否使用混合檢索 (BM25 + Vector)
+        num_retrieved: 檢索文檔數
 
     Returns:
         RAG Chain 實例
@@ -297,13 +302,20 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
     )
 
     # 檢索器配置
-    retriever = vector_store.as_retriever(
-        search_type="similarity",  # Maximum Marginal Relevance
-        search_kwargs={
-            "k": num_retrieved,
-            #"fetch_k": num_retrieved * 2
-        }
-    )
+    if use_hybrid:
+        # 使用混合檢索 (BM25 + Vector)
+        retriever = create_hybrid_retriever(
+            vector_store=vector_store,
+            k=num_retrieved
+        )
+    else:
+        # 使用純向量檢索
+        retriever = vector_store.as_retriever(
+            search_type="similarity",
+            search_kwargs={
+                "k": num_retrieved,
+            }
+        )
 
     # Prompt 模板
     template = """你是一個專業的文檔問答助手。請根據以下提供的上下文 (Context) 回答用戶的問題。
@@ -328,7 +340,7 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
     chain = (
         {"context": retriever, "question": RunnablePassthrough()}
         | prompt
-        | llm
+        | llm  
         | StrOutputParser()
     )
 
@@ -336,27 +348,35 @@ def get_rag_chain(vector_store, model_name: str, temperature: float):
 
 
 
-def retrieve_documents(vector_store, query: str):
+def retrieve_documents(vector_store, query: str, use_hybrid: bool = True, num_retrieved: int = 5):
     """
     檢索相關文檔（不生成回答）
 
     Args:
         vector_store: Chroma 向量資料庫
         query: 用戶問題
+        use_hybrid: 是否使用混合檢索 (BM25 + Vector)
+        num_retrieved: 檢索文檔數
 
     Returns:
         文檔列表，每個包含 page_content, metadata, distance
     """
-    retriever = vector_store.as_retriever(
-        search_type="similarity",
-        search_kwargs={
-            "k": num_retrieved,
-            #"fetch_k": num_retrieved * 2
-        }
-    )
-
-    # 執行檢索
-    docs = retriever.invoke(query)
+    if use_hybrid:
+        # 使用混合檢索
+        retriever = create_hybrid_retriever(
+            vector_store=vector_store,
+            k=num_retrieved
+        )
+        docs = retriever.invoke(query)
+    else:
+        # 使用純向量檢索
+        retriever = vector_store.as_retriever(
+            search_type="similarity",
+            search_kwargs={
+                "k": num_retrieved,
+            }
+        )
+        docs = retriever.invoke(query)
 
     # 格式化結果
     results = []
@@ -458,6 +478,20 @@ with st.sidebar:
 
     # 參數調整
     st.markdown("### ⚡ 檢索參數")
+    
+    # 混合檢索開關
+    use_hybrid = st.toggle(
+        "混合檢索 (BM25 + Vector)",
+        value=True,
+        help="啟用混合檢索可結合 BM25 關鍵字匹配和向量語意搜索，提升檢索準確度"
+    )
+    
+    if use_hybrid:
+        st.info("🔍 使用混合檢索：BM25 + 向量搜索 (RRF)")
+    else:
+        st.info("📊 使用純向量檢索")
+
+    st.divider()
 
     chunk_size = st.slider(
         "Chunk Size (字符數)",
@@ -700,7 +734,12 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
         # 1. 先檢索相關文檔
         with st.spinner("🔍 正在檢索相關文檔..."):
             try:
-                retrieved_docs = retrieve_documents(st.session_state.vector_store, prompt)
+                retrieved_docs = retrieve_documents(
+                    st.session_state.vector_store, 
+                    prompt,
+                    use_hybrid=use_hybrid,
+                    num_retrieved=num_retrieved
+                )
             except Exception as e:
                 st.error(f"檢索失敗: {str(e)}")
                 retrieved_docs = []
@@ -723,7 +762,9 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
                 chain = get_rag_chain(
                     st.session_state.vector_store,
                     selected_model,
-                    temperature
+                    temperature,
+                    use_hybrid=use_hybrid,
+                    num_retrieved=num_retrieved
                 )
 
                 # 流式輸出

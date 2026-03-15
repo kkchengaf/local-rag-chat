@@ -21,6 +21,9 @@ from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 from langchain.tools import tool
 
+# Import hybrid retriever
+from hybrid_retriever import create_hybrid_retriever
+
 # ============================================
 # 配置常量
 # ============================================
@@ -76,6 +79,9 @@ vector_store, metadata = load_vector_store("qwen3-embedding:0.6b")
 
 print("已載入{}條文檔元數據".format(vector_store._collection.count()))
 
+# Create hybrid retriever for better search results
+hybrid_retriever = create_hybrid_retriever(vector_store, k=5)
+
 class RetrievalToolMessage(ToolMessage):
     """Pretty-prints only retrieval pages."""    
     def pretty_print(self, **kwargs) -> None:
@@ -93,7 +99,7 @@ def retrieve_context(query: str):
         Returns: 
         A string containing the retrieved information, and a list of the retrieved documents' content snippets.
     """
-    retrieved_docs = vector_store.similarity_search(query, k=5)
+    retrieved_docs = hybrid_retriever.get_relevant_documents(query)
     serialized = "\n\n".join(
         (f"Source: {doc.metadata}\nContent: {doc.page_content}")
         for doc in retrieved_docs
@@ -123,7 +129,7 @@ system_prompt = ("""你是一個專業的文檔問答助手。請根據以下提
 def prompt_with_context(request: ModelRequest) -> str:
     """Inject context into state messages."""
     last_query = request.state["messages"][-1].text
-    retrieved_docs = vector_store.similarity_search(last_query, k=5)
+    retrieved_docs = hybrid_retriever.get_relevant_documents(last_query)
 
     docs_content = "\n\n".join(doc.page_content for doc in retrieved_docs)
 
@@ -161,12 +167,13 @@ queries = [
 ]
 
 for query in queries:
-    docs = vector_store.similarity_search_with_score(query, k=5)
+    # Use hybrid search for better retrieval results
+    retrieved_docs = hybrid_retriever.get_relevant_documents(query)
 
     print(f"\n問題: {query}")
     print("檢索到的相關文檔：")
-    for doc, score in docs:
-        print(f"- {doc.page_content[:20]}...{doc.page_content[-20:]} (相似度: {score})")
+    for i, doc in enumerate(retrieved_docs):
+        print(f"- {doc.page_content[:20]}...{doc.page_content[-20:]} (排名: {i+1})")
 
 exit()
 
