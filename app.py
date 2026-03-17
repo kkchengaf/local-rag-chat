@@ -45,6 +45,9 @@ from langsmith import traceable
 # Import hybrid retriever
 from hybrid_retriever import HybridRetriever, create_hybrid_retriever
 
+# Import query processor
+from query_processor import QueryProcessor, create_query_processor
+
 
 # ============================================
 # 配置常量
@@ -280,7 +283,7 @@ def remove_documents(doc_ids: list, embedding_model_name: str):
     save_documents_metadata(updated_metadata)
 
 @traceable
-def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid: bool = True, num_retrieved: int = 5):
+def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid: bool = True, num_retrieved: int = 5, use_query_expansion: bool = False, use_subquestions: bool = False):
     """
     建立 RAG 問答鏈
 
@@ -290,6 +293,7 @@ def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid:
         temperature: 生成溫度
         use_hybrid: 是否使用混合檢索 (BM25 + Vector)
         num_retrieved: 檢索文檔數
+        use_query_processing: 是否使用智能查詢處理
 
     Returns:
         RAG Chain 實例
@@ -304,18 +308,30 @@ def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid:
     # 檢索器配置
     if use_hybrid:
         # 使用混合檢索 (BM25 + Vector)
-        retriever = create_hybrid_retriever(
+        base_retriever = create_hybrid_retriever(
             vector_store=vector_store,
             k=num_retrieved
         )
     else:
         # 使用純向量檢索
-        retriever = vector_store.as_retriever(
+        base_retriever = vector_store.as_retriever(
             search_type="similarity",
             search_kwargs={
                 "k": num_retrieved,
             }
         )
+    
+    # 如果啟用查詢處理，包裝檢索器
+    if use_query_expansion or use_subquestions:
+        retriever = create_query_processor(
+            llm=llm,
+            retriever=base_retriever,
+            enable_expansion=use_query_expansion,
+            enable_subquestions=use_subquestions,
+            max_subquestions=3
+        )
+    else:
+        retriever = base_retriever
 
     # Prompt 模板
     template = """你是一個專業的文檔問答助手。請根據以下提供的上下文 (Context) 回答用戶的問題。
@@ -348,7 +364,7 @@ def get_rag_chain(vector_store, model_name: str, temperature: float, use_hybrid:
 
 
 
-def retrieve_documents(vector_store, query: str, use_hybrid: bool = True, num_retrieved: int = 5):
+def retrieve_documents(vector_store, query: str, use_hybrid: bool = True, num_retrieved: int = 5, use_query_expansion: bool = False, use_subquestions: bool = False):
     """
     檢索相關文檔（不生成回答）
 
@@ -357,26 +373,45 @@ def retrieve_documents(vector_store, query: str, use_hybrid: bool = True, num_re
         query: 用戶問題
         use_hybrid: 是否使用混合檢索 (BM25 + Vector)
         num_retrieved: 檢索文檔數
+        use_query_expansion: 是否使用查詢擴展
+        use_subquestions: 是否使用子問題生成
 
     Returns:
         文檔列表，每個包含 page_content, metadata, distance
     """
+    # 初始化 LLM
+    llm = ChatOllama(
+        model="gemma3:12b",
+        temperature=0.0
+    )
+    
+    # 創建基礎檢索器
     if use_hybrid:
-        # 使用混合檢索
-        retriever = create_hybrid_retriever(
+        base_retriever = create_hybrid_retriever(
             vector_store=vector_store,
             k=num_retrieved
         )
-        docs = retriever.invoke(query)
     else:
-        # 使用純向量檢索
-        retriever = vector_store.as_retriever(
+        base_retriever = vector_store.as_retriever(
             search_type="similarity",
             search_kwargs={
                 "k": num_retrieved,
             }
         )
-        docs = retriever.invoke(query)
+    
+    # 如果啟用查詢處理
+    if use_query_expansion or use_subquestions:
+        retriever = create_query_processor(
+            llm=llm,
+            retriever=base_retriever,
+            enable_expansion=use_query_expansion,
+            enable_subquestions=use_subquestions,
+            max_subquestions=3
+        )
+    else:
+        retriever = base_retriever
+    
+    docs = retriever.invoke(query)
 
     # 格式化結果
     results = []
@@ -449,7 +484,8 @@ with st.sidebar:
     # 模型選擇
     st.markdown("### 🤖 LLM 模型")
     model_options = [
-        "gemma3:12b"
+        "gemma3:12b",
+        "qwen3.5:9b",
     ]
     selected_model = st.selectbox(
         "選擇 Ollama 模型",
@@ -486,10 +522,30 @@ with st.sidebar:
         help="啟用混合檢索可結合 BM25 關鍵字匹配和向量語意搜索，提升檢索準確度"
     )
     
+    # 查詢處理開關（針對模糊查詢）
+    use_query_expansion = st.toggle(
+        "查詢擴展",
+        value=True,
+        help="使用 LLM 擴展模糊查詢的關鍵詞"
+    )
+    
+    use_subquestions = st.toggle(
+        "子問題生成",
+        value=False,
+        help="將複雜問題分解為多個簡單問題進行檢索"
+    )
+    
+    use_query_processing = use_query_expansion or use_subquestions
+    
     if use_hybrid:
         st.info("🔍 使用混合檢索：BM25 + 向量搜索 (RRF)")
     else:
         st.info("📊 使用純向量檢索")
+
+    if use_query_expansion:
+        st.info("🧠 使用查詢擴展")
+    if use_subquestions:
+        st.info("📝 使用子問題生成")
 
     st.divider()
 
@@ -738,7 +794,9 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
                     st.session_state.vector_store, 
                     prompt,
                     use_hybrid=use_hybrid,
-                    num_retrieved=num_retrieved
+                    num_retrieved=num_retrieved,
+                    use_query_expansion=use_query_expansion,
+                    use_subquestions=use_subquestions
                 )
             except Exception as e:
                 st.error(f"檢索失敗: {str(e)}")
@@ -764,7 +822,9 @@ if prompt := st.chat_input("請輸入關於文檔的問題..."):
                     selected_model,
                     temperature,
                     use_hybrid=use_hybrid,
-                    num_retrieved=num_retrieved
+                    num_retrieved=num_retrieved,
+                    use_query_expansion=use_query_expansion,
+                    use_subquestions=use_subquestions
                 )
 
                 # 流式輸出
