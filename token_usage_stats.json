@@ -1,0 +1,15 @@
+{
+  "history": [
+    {
+      "timestamp": "2026-03-17T14:38:17.792828",
+      "conversation_id": "19999999999",
+      "model": "gemma3:12b",
+      "input_tokens": 429,
+      "output_tokens": 11,
+      "total_tokens": 440,
+      "context_length": 2,
+      "query_length": 11,
+      "response_length": 47
+    }
+  ]
+}

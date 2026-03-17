@@ -29,6 +29,7 @@ local-rag-chat/
 ├── prompts.py              # Prompt 模板
 ├── hybrid_retriever.py    # 混合檢索 (BM25 + Vector)
 ├── query_processor.py     # 查詢處理 (擴展 + 子問題)
+├── token_tracker.py       # Token 使用追蹤
 ├── requirements.txt       # Python 依賴清單
 ├── README.md              # 說明文檔
 └── data/                  # 存放 PDF 文檔
@@ -181,6 +182,12 @@ python api_server.py
 | /chat | POST | 聊天問答（Streaming） |
 | /chat/non-stream | POST | 聊天問答（非Streaming） |
 | /conversation/{id} | DELETE | 清除對話歷史 |
+| /usage | GET | 取得總體使用統計 |
+| /usage/daily | GET | 取得每日使用統計 |
+| /usage/models | GET | 取得模型使用統計 |
+| /usage/conversation/{id} | GET | 取得對話使用統計 |
+| /usage/recent | GET | 取得最近使用記錄 |
+| /usage | DELETE | 清除使用統計 |
 
 ### API 使用範例
 
@@ -345,6 +352,14 @@ FastAPI 伺服器實現：
 - 文件上傳與索引
 - 聊天問答（Streaming）
 - 對話歷史管理
+- Token 使用追蹤
+
+### token_tracker.py
+Token 使用追蹤模組：
+- 追蹤每個請求的 Token 使用量
+- 每日、每週、每月統計
+- 按模型分類統計
+- 按對話分類統計
 
 ## 常見問題
 

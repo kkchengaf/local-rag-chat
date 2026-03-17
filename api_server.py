@@ -12,8 +12,9 @@ import os
 import uuid
 from typing import List, Optional, Dict, Any
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -39,6 +40,7 @@ from document_processor import (
 )
 from rag_chain import create_rag_chain, retrieve_documents
 from prompts import get_qa_prompt
+from token_tracker import get_token_tracker
 
 
 # ============================================
@@ -423,7 +425,11 @@ async def chat(request: ChatRequest):
     prompt = get_qa_prompt()
     
     # Generate streaming response
+    tracker = get_token_tracker()
+    full_response = ""
+    
     async def generate():
+        nonlocal full_response
         try:
             from langchain_core.runnables import RunnablePassthrough
             from langchain_core.output_parsers import StrOutputParser
@@ -435,7 +441,6 @@ async def chat(request: ChatRequest):
                 | StrOutputParser()
             )
             
-            full_response = ""
             for chunk in chain.stream(request.message):
                 full_response += chunk
                 yield f"data: {chunk}\n\n"
@@ -455,6 +460,16 @@ async def chat(request: ChatRequest):
             if len(app_state["conversation_history"][conversation_id]) > 20:
                 app_state["conversation_history"][conversation_id] = \
                     app_state["conversation_history"][conversation_id][-20:]
+            
+            # Record token usage
+            tracker.record_usage(
+                conversation_id=conversation_id,
+                model=request.model,
+                query=request.message,
+                context=context,
+                response=full_response,
+                context_length=len(retrieved_docs)
+            )
             
             yield "data: [DONE]\n\n"
             
@@ -558,6 +573,17 @@ async def chat_non_stream(request: ChatRequest):
         app_state["conversation_history"][conversation_id] = \
             app_state["conversation_history"][conversation_id][-20:]
     
+    # Record token usage
+    tracker = get_token_tracker()
+    tracker.record_usage(
+        conversation_id=conversation_id,
+        model=request.model,
+        query=request.message,
+        context=context,
+        response=response,
+        context_length=len(retrieved_docs)
+    )
+    
     return ChatResponse(
         message=response,
         sources=format_sources(retrieved_docs),
@@ -572,6 +598,78 @@ async def clear_conversation(conversation_id: str):
         del app_state["conversation_history"][conversation_id]
         return {"success": True, "message": f"Conversation {conversation_id} cleared"}
     return {"success": False, "message": "Conversation not found"}
+
+
+# ============================================
+# Token Usage Endpoints
+# ============================================
+
+@app.get("/usage")
+async def get_total_usage():
+    """
+    Get total token usage statistics
+    
+    Returns overall token usage across all requests.
+    """
+    tracker = get_token_tracker()
+    return tracker.get_total_stats()
+
+
+@app.get("/usage/daily")
+async def get_daily_usage(days: int = Query(default=7, ge=1, le=30)):
+    """
+    Get daily token usage statistics
+    
+    - **days**: Number of days to include (default: 7, max: 30)
+    """
+    tracker = get_token_tracker()
+    stats = tracker.get_daily_stats(days)
+    return {"daily_stats": [asdict(s) for s in stats]}
+
+
+@app.get("/usage/models")
+async def get_model_usage():
+    """
+    Get per-model token usage statistics
+    
+    Returns token usage breakdown by LLM model.
+    """
+    tracker = get_token_tracker()
+    stats = tracker.get_model_stats()
+    return {"model_stats": [asdict(s) for s in stats]}
+
+
+@app.get("/usage/conversation/{conversation_id}")
+async def get_conversation_usage(conversation_id: str):
+    """
+    Get token usage for a specific conversation
+    
+    - **conversation_id**: Conversation identifier
+    """
+    tracker = get_token_tracker()
+    return tracker.get_conversation_stats(conversation_id)
+
+
+@app.get("/usage/recent")
+async def get_recent_usage(limit: int = Query(default=10, ge=1, le=100)):
+    """
+    Get recent token usage records
+    
+    - **limit**: Number of recent records to return (default: 10, max: 100)
+    """
+    tracker = get_token_tracker()
+    recent = tracker.get_recent_usage(limit)
+    return {"recent_usage": [asdict(r) for r in recent]}
+
+
+@app.delete("/usage")
+async def clear_usage():
+    """
+    Clear all token usage statistics
+    """
+    tracker = get_token_tracker()
+    tracker.clear_stats()
+    return {"success": True, "message": "Token usage statistics cleared"}
 
 
 # ============================================
