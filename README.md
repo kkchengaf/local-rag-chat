@@ -1,35 +1,44 @@
 # 本地 RAG 文檔問答系統
 
-這是 AI Engineer 學習路上的第二個實戰專案。我們將實現一個基於本地 LLM 的文檔問答系統，讓你可以上傳 PDF 文件並進行智能問答。
+這是 AI Engineer 學習路上的實戰專案。我們實現了一個基於本地 LLM 的文檔問答系統，支持混合檢索、智能查詢處理等功能。
 
 ## 專案概述
 
-**目標**：上傳 PDF/XML 文檔，基於內容進行問答
+**目標**：上傳 PDF 文檔，基於內容進行智能問答
+
+**默認數據**：道路使用者守則 (Road Users Code 2020)
 
 **技術棧**：
 - **前端**：Streamlit (互動式 Web 介面)
 - **LLM**：Ollama (本地運行)
 - **RAG Pipeline**：LangChain
 - **向量資料庫**：ChromaDB
-- **Embeddings**：Ollama Embeddings
+- **檢索方式**：混合檢索 (BM25 + Vector Search)
 
 ## 專案結構
 
 ```
 local-rag-chat/
-├── app.py                 # Streamlit 主程式
+├── app.py                  # Streamlit 主程式
+├── main.py                 # 測試腳本
+├── config.py               # 配置常量
+├── document_processor.py   # 文檔處理與向量存儲
+├── rag_chain.py           # RAG 鏈與檢索
+├── prompts.py             # Prompt 模板
+├── hybrid_retriever.py    # 混合檢索 (BM25 + Vector)
+├── query_processor.py     # 查詢處理 (擴展 + 子問題)
 ├── requirements.txt       # Python 依賴清單
-├── .gitignore            # Git 忽略設定
 ├── README.md             # 說明文檔
-├── data/                 # 存放上傳的 PDF 文檔
-└── docs/                 # 專案文檔
+└── data/                 # 存放 PDF 文檔
+    ├── basiclaw_full_text.pdf      # 基本法
+    └── road_users_code_2020_chi.pdf  # 道路使用者守則
 ```
 
 ## 前置要求
 
 ### 1. 安裝 Ollama
 
-Ollama 是一個讓你可以在本地運行大型語言模型的工具。
+Ollama 讓你可以在本地運行大型語言模型。
 
 **macOS / Linux:**
 ```bash
@@ -46,26 +55,22 @@ ollama serve
 
 ### 2. 下載 LLM 模型
 
-根據你的電腦配置，選擇適合的模型：
-
 ```bash
-# 輕量模型 (推薦用於學習，2GB)
-ollama pull gemma2:2b
+# 默認模型 (12B)
+ollama pull gemma3:12b
 
-# 或者更小的模型
-ollama pull llama3.2:1b
-
-# 或者 mistral (較平衡)
-ollama pull mistral
+# 或使用其他模型
+ollama pull qwen3.5:9b
 ```
 
-### 3. 下載 Embedding 模型 (可選)
-
-用於將文本轉換為向量：
+### 3. 下載 Embedding 模型
 
 ```bash
-# 這是專門用於向量化的高效模型
-ollama pull nomic-embed-text
+# 默認 Embedding 模型
+ollama pull bge-m3
+
+# 或使用較小的模型
+ollama pull qwen3-embedding:0.6b
 ```
 
 ### 4. 確認模型已安裝
@@ -77,17 +82,15 @@ ollama list
 應該能看到類似輸出：
 ```
 NAME                ID          SIZE      MODIFIED
-gemma2:2b           xxx...      4.7GB     ...
-nomic-embed-text    xxx...      274MB     ...
+gemma3:12b         xxx...      7.2GB     ...
+bge-m3              xxx...      1.2GB     ...
 ```
 
 ## 快速開始
 
-### 步驟 1：複製專案
+### 步驟 1：進入專案目錄
 
 ```bash
-cd /path/to/your/projects
-git clone <your-repo-url> local-rag-chat
 cd local-rag-chat
 ```
 
@@ -130,34 +133,55 @@ streamlit run app.py
 
 瀏覽器會自動打開 http://localhost:8501
 
+## 功能特色
+
+### 1. 混合檢索 (Hybrid Search)
+- **BM25**：關鍵字匹配，適合精確檢索
+- **Vector Search**：語意相似度檢索
+- **Reciprocal Rank Fusion (RRF)**：結合兩種檢索結果
+
+### 2. 智能查詢處理
+- **查詢擴展**：將模糊查詢擴展為完整問題
+  - 例如：「它」→ 「基本法中關於...的規定」
+- **子問題生成**：將複雜問題分解為多個簡單問題
+
+### 3. 文檔管理
+- 新增文檔到現有索引
+- 重建索引
+- 移除特定文檔
+
 ## 使用教學
 
 ### 1. 首次使用流程
 
 1. **打開應用**：訪問 http://localhost:8501
 2. **選擇模型**：在左側側邊欄選擇 LLM 模型
-3. **上傳 PDF**：點擊「選擇文件」上傳你的 PDF 文檔
-4. **等待索引**：系統會自動讀取並建立向量索引
-5. **開始問答**：在底部輸入框提問
+3. **讀取索引**：點擊「讀取現有索引」載入已建立的向量數據
+4. **開始問答**：在底部輸入框提問
 
 ### 2. 問答範例
 
-假設你上傳了一份關於 Python 程式設計的書籍，你可以問：
+假設已載入道路使用者守則：
 
-- 「這本書的主要内容是什麼？」
-- 「Python 的變數是如何定義的？」
-- 「請舉例說明函數的使用方法」
+- 「什麼是道路使用者？」
+- 「駕駛者在道路上有哪些義務？」
+- 「行人應該遵守什麼規則？」
 
 ### 3. 參數調整
 
 在側邊欄可以調整以下參數：
 
-| 參數 | 說明 | 建議值 |
+| 參數 | 說明 | 默認值 |
 |------|------|--------|
+| LLM 模型 | 選擇問答使用的語言模型 | gemma3:12b |
+| Embedding 模型 | 選擇向量化模型 | bge-m3 |
+| 混合檢索 | 啟用 BM25 + Vector 混合檢索 | 開啟 |
+| 查詢擴展 | 啟用模糊查詢擴展 | 開啟 |
+| 子問題生成 | 啟用複雜問題分解 | 開啟 |
 | Chunk Size | 每個文本塊的大小 | 1000 |
 | Chunk Overlap | 文本塊之間的重疊 | 200 |
-| 檢索文檔數 | 每次問答檢索的文檔數 | 4 |
-| Temperature | 生成創造性 (0-1) | 0.3 |
+| 檢索文檔數 | 每次問答檢索的文檔數 | 2 |
+| Temperature | 生成創造性 (0-1) | 0.0 |
 
 ## RAG 流程說明
 
@@ -171,50 +195,63 @@ RAG (Retrieval-Augmented Generation) 是一種讓 AI 能夠回答特定文檔內
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
 │   PDF 文件   │ ──→ │  文本切分   │ ──→ │   向量化    │
 └─────────────┘     └─────────────┘     └─────────────┘
-                                               │
-                                               ▼
+                                            │
+                                            ▼
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   生成回答   │ ←── │  Prompt 組裝 │ ←── │  相似度檢索  │
+│   生成回答   │ ←── │  Prompt 組裝 │ ←── │  混合檢索   │
 └─────────────┘     └─────────────┘     └─────────────┘
 ```
 
-1. **Ingestion (攝取)**：使用 PyPDFLoader 讀取 PDF
-2. **Splitting (切分)**：使用 RecursiveCharacterTextSplitter 將長文本切分成小塊
-3. **Embedding (向量化)**：使用 Ollama 將文本轉為向量
-4. **Retrieval (檢索)**：根據用戶問題檢索相關文檔
-5. **Generation (生成)**：將檢索到的內容注入 Prompt，讓 LLM 生成答案
+1. **文檔攝取 (Ingestion)**：使用 PyPDFLoader 讀取 PDF
+2. **文本切分 (Splitting)**：使用 RecursiveCharacterTextSplitter 將長文本切分成小塊
+3. **向量化 (Embedding)**：使用 Ollama 將文本轉為向量
+4. **混合檢索 (Hybrid Retrieval)**：
+   - BM25 檢索
+   - Vector 相似度檢索
+   - RRF 結果融合
+5. **查詢處理 (Query Processing)**：
+   - 查詢擴展
+   - 子問題生成
+6. **生成回答 (Generation)**：將檢索到的內容注入 Prompt，讓 LLM 生成答案
 
-## Git 管理
+## 模組說明
 
-### 初始化 Git
+### config.py
+所有配置常量，包括：
+- 路徑配置
+- 模型配置
+- 檢索參數
 
-```bash
-# 初始化
-git init
+### document_processor.py
+文檔處理功能：
+- PDF 載入與處理
+- 向量數據庫管理
+- 文檔增刪
 
-# 添加所有檔案
-git add .
+### rag_chain.py
+RAG 鏈構建：
+- 創建 RAG 問答鏈
+- 文檔檢索
+- 上下文格式化
 
-# 首次提交
-git commit -m "Initial commit: RAG 文檔問答系統基本結構"
+### prompts.py
+Prompt 模板：
+- QA Prompt
+- 查詢擴展 Prompt
+- 子問題生成 Prompt
+- 摘要 Prompt
 
-# 添加遠端 (如果有)
-git remote add origin <your-github-url>
+### hybrid_retriever.py
+混合檢索實現：
+- BM25 檢索器
+- Vector 檢索器
+- RRF 結果融合
 
-# 推送到遠端
-git push -u origin main
-```
-
-### 提交規範
-
-建議的提交訊息格式：
-
-```
-feat: 新增對話歷史記錄功能
-fix: 修復大文件上傳時的記憶體問題
-docs: 更新使用說明
-chore: 更新依賴版本
-```
+### query_processor.py
+查詢處理實現：
+- 查詢擴展
+- 子問題生成
+- 多查詢檢索與融合
 
 ## 常見問題
 
@@ -238,13 +275,7 @@ chore: 更新依賴版本
 1. 嘗試不同的模型
 2. 調整 Temperature 參數
 3. 增加檢索文檔數
-
-### Q4: 模型下載失敗
-
-**解決**：
-1. 檢查網路連接
-2. 嘗試使用代理
-3. 使用較小的模型
+4. 啟用混合檢索和查詢處理
 
 ## 學習要點
 
@@ -255,26 +286,22 @@ chore: 更新依賴版本
 - 如何將文本轉為向量？
 - 為什麼要切分文本？
 
-### 2. LangChain 的組件
+### 2. 混合檢索
+- BM25 的原理
+- Vector Search 的原理
+- RRF 融合方法
+
+### 3. LangChain 的組件
 - Document Loaders
 - Text Splitters
 - Embeddings
 - Vector Stores
 - Chains
+- Retrievers
 
-### 3. Prompt Engineering
+### 4. Prompt Engineering
 - 如何設計有效的問答 Prompt？
 - 上下文注入的原理？
-
-## 進階挑戰
-
-完成基礎功能後，可以嘗試：
-
-1. **多文檔問答**：支援同時上傳多個 PDF
-2. **對話歷史**：支援多輪對話上下文
-3. **來源引用**：顯示回答依據的原文
-4. **對話摘要**：使用 LLM 總結對話內容
-5. **Web 搜尋**：結合 Web 搜尋結果
 
 ## 參考資源
 
