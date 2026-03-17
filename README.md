@@ -10,6 +10,7 @@
 
 **技術棧**：
 - **前端**：Streamlit (互動式 Web 介面)
+- **API 伺服器**：FastAPI
 - **LLM**：Ollama (本地運行)
 - **RAG Pipeline**：LangChain
 - **向量資料庫**：ChromaDB
@@ -20,16 +21,17 @@
 ```
 local-rag-chat/
 ├── app.py                  # Streamlit 主程式
+├── api_server.py          # FastAPI 伺服器
 ├── main.py                 # 測試腳本
 ├── config.py               # 配置常量
 ├── document_processor.py   # 文檔處理與向量存儲
 ├── rag_chain.py           # RAG 鏈與檢索
-├── prompts.py             # Prompt 模板
+├── prompts.py              # Prompt 模板
 ├── hybrid_retriever.py    # 混合檢索 (BM25 + Vector)
 ├── query_processor.py     # 查詢處理 (擴展 + 子問題)
 ├── requirements.txt       # Python 依賴清單
-├── README.md             # 說明文檔
-└── data/                 # 存放 PDF 文檔
+├── README.md              # 說明文檔
+└── data/                  # 存放 PDF 文檔
     ├── basiclaw_full_text.pdf      # 基本法
     └── road_users_code_2020_chi.pdf  # 道路使用者守則
 ```
@@ -150,6 +152,90 @@ streamlit run app.py
 - 重建索引
 - 移除特定文檔
 
+## FastAPI 伺服器
+
+除了 Streamlit 介面，本專案還提供了 FastAPI 伺服器，可供其他應用程式调用。
+
+### 啟動 API 伺服器
+
+```bash
+# 安裝額外依賴（如尚未安裝）
+pip install fastapi uvicorn python-multipart
+
+# 啟動伺服器
+python api_server.py
+```
+
+伺服器將在 http://localhost:8000 運行
+
+### API 端點
+
+| 端點 | 方法 | 說明 |
+|------|------|------|
+| / | GET | 根路徑 |
+| /health | GET | 健康檢查 |
+| /documents | GET | 列出已索引的文檔 |
+| /upload | POST | 上傳 PDF 文檔 |
+| /reindex | POST | 重新建立索引 |
+| /documents/{doc_id} | DELETE | 刪除指定文檔 |
+| /chat | POST | 聊天問答（Streaming） |
+| /chat/non-stream | POST | 聊天問答（非Streaming） |
+| /conversation/{id} | DELETE | 清除對話歷史 |
+
+### API 使用範例
+
+#### 健康檢查
+```bash
+curl http://localhost:8000/health
+```
+
+#### 上傳文檔
+```bash
+curl -X POST http://localhost:8000/upload \
+  -F "files=@document.pdf" \
+  -F "chunk_size=1000" \
+  -F "embedding_model=bge-m3"
+```
+
+#### 聊天問答（非Streaming）
+```bash
+curl -X POST http://localhost:8000/chat/non-stream \
+  -H "Content-Type: application/json" \
+  -d '{
+    "message": "什麼是道路使用者守則？",
+    "use_hybrid": true,
+    "model": "gemma3:12b",
+    "temperature": 0.7
+  }'
+```
+
+#### 聊天問答（Streaming）
+```bash
+curl -X POST http://localhost:8000/chat \
+  -H "Content-Type: application/json" \
+  -d '{
+    "message": "什麼是道路使用者守則？",
+    "use_hybrid": true,
+    "model": "gemma3:12b",
+    "temperature": 0.7
+  }'
+```
+
+#### 重新建立索引
+```bash
+curl -X POST http://localhost:8000/reindex \
+  -H "Content-Type: application/json" \
+  -d '{
+    "chunk_size": 1000,
+    "chunk_overlap": 200,
+    "embedding_model": "bge-m3"
+  }'
+```
+
+### API 文檔
+
+啟動伺服器後，可訪問 http://localhost:8000/docs 查看互動式 API 文檔（Swagger UI）
+
 ## 使用教學
 
 ### 1. 首次使用流程
@@ -253,6 +339,13 @@ Prompt 模板：
 - 子問題生成
 - 多查詢檢索與融合
 
+### api_server.py
+FastAPI 伺服器實現：
+- REST API 端點
+- 文件上傳與索引
+- 聊天問答（Streaming）
+- 對話歷史管理
+
 ## 常見問題
 
 ### Q1: 連接 Ollama 失敗
@@ -310,6 +403,7 @@ Prompt 模板：
 - [Streamlit 官方文檔](https://docs.streamlit.io/)
 - [ChromaDB 官方文檔](https://docs.trychroma.com/)
 - [LangChain RAG 教程](https://python.langchain.com/docs/tutorials/rag/)
+- [FastAPI 官方文檔](https://fastapi.tiangolo.com/)
 
 ## 授權
 
