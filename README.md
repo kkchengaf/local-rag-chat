@@ -32,10 +32,20 @@ local-rag-chat/
 ├── token_tracker.py       # Token 使用追蹤
 ├── requirements.txt       # Python 依賴清單
 ├── README.md              # 說明文檔
+├── screenshot/            # 截圖
 └── data/                  # 存放 PDF 文檔
     ├── basiclaw_full_text.pdf      # 基本法
     └── road_users_code_2020_chi.pdf  # 道路使用者守則
 ```
+
+## 截圖展示
+
+### 1. 主介面
+![主介面](screenshot/local-rag-1.png)
+
+### 2. 問答示範
+![例題1](screenshot/local-rag-2.png)
+![例題2](screenshot/local-rag-3.png)
 
 ## 前置要求
 
